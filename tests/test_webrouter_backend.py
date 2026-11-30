@@ -26,7 +26,7 @@ _ALL_SEARCH_ENV = (
     "BOCHA_API_KEY", "ZHIPUAI_API_KEY", "QIANFAN_API_KEY", "LINKAI_API_KEY", "DEEPSEEK_API_KEY",
     "ANYSEARCH_API_KEY", "SERPLY_API_KEY", "TAVILY_API_KEY", "OUTCRAWL_API_KEY", "FIRECRAWL_API_KEY",
     "CONTEXT_DEV_API_KEY", "SPECSTREAM_API_KEY", "OLOSTEP_API_KEY", "SEARCHAPI_API_KEY",
-    "KEENABLE_API_KEY", "SEARXNG_URL",
+    "KEENABLE_API_KEY", "SEARXNG_URL", "SERPAPI_API_KEY",
 )
 _ENABLED = {"tools": {"web_search": {"webrouter_enabled": True}}}
 
@@ -52,7 +52,7 @@ class TestWebRouterOptIn(unittest.TestCase):
     def _configured(self, cfg, installed=True):
         with patch.object(web_search_module, "conf", lambda: cfg), \
                 patch.object(web_search_module, "webrouter_installed", return_value=installed), \
-                patch.dict(os.environ, {k: "" for k in _ALL_SEARCH_ENV}):
+                patch.dict(os.environ, {k: "" for k in _ALL_SEARCH_ENV}, clear=True):
             return web_search_module.configured_providers()
 
     def test_old_release_and_old_python_are_unavailable(self):
@@ -86,7 +86,7 @@ class TestWebRouterSearch(unittest.TestCase):
     def _search(self, client, **args):
         with patch.object(web_search_module, "conf", lambda: _ENABLED), \
                 patch.object(web_search_module, "webrouter_installed", return_value=True), \
-                patch.dict(os.environ, {k: "" for k in _ALL_SEARCH_ENV}), \
+                patch.dict(os.environ, {k: "" for k in _ALL_SEARCH_ENV}, clear=True), \
                 _stub_web_router(client):
             return WebSearch().execute({"query": "hangzhou weather", **args})
 
@@ -232,7 +232,7 @@ class TestConsoleWebRouter(unittest.TestCase):
         from channel.web.api.models import ModelsHandler
 
         with patch.object(web_search_module, "webrouter_installed", return_value=True), \
-                patch.dict(os.environ, {k: "" for k in _ALL_SEARCH_ENV}):
+                patch.dict(os.environ, {k: "" for k in _ALL_SEARCH_ENV}, clear=True):
             fresh = ModelsHandler._search_capability({})
             on = ModelsHandler._search_capability(_ENABLED)
         fresh_w = {p["id"]: p for p in fresh["providers"]}["webrouter"]
