@@ -11,6 +11,8 @@ Supports:
 - Olostep backend (opt-in via tools.web_fetch.provider="olostep"):
   returns the rendered page as Markdown through Olostep's Scrape API
   (https://docs.olostep.com/features/scrapes)
+- SerpApi backend (opt-in via tools.web_fetch.provider="serpapi"):
+  returns one page as Markdown through https://serpapi.com/extract-api
 - WebRouter backend (opt-in via tools.web_fetch.provider="webrouter"):
   returns the page as Markdown through WebRouter's extract, which tries its
   extract backends in turn (https://docs.webrouter.net); keyless
@@ -26,7 +28,8 @@ from urllib.parse import urlparse, unquote, urljoin
 import requests
 
 from agent.tools.base_tool import BaseTool, ToolResult
-from agent.tools.utils.truncate import truncate_head, format_size
+from agent.tools.utils import serpapi
+from agent.tools.utils.truncate import DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncate_head, format_size
 from agent.tools.utils.url_safety import validate_url_safe, safe_get
 from common.log import logger
 from common.media_download import MediaTooLargeError, read_response, save_response
@@ -39,6 +42,8 @@ PAGE_READ_SECONDS = 60
 # Olostep waits about 55s for a scrape before it answers HTTP 504, so the
 # client waits a little longer than that to receive the 504.
 OLOSTEP_TIMEOUT = 60
+# Extract may spend 30s fetching the page before it can send the response.
+SERPAPI_EXTRACT_READ_TIMEOUT = 35
 # WebRouter may try several extract backends for one page, so it gets the
 # same whole-page budget as a direct page read.
 WEBROUTER_TIMEOUT = 60
@@ -57,6 +62,37 @@ SPREADSHEET_SUFFIXES: Set[str] = {".xls", ".xlsx"}
 PPT_SUFFIXES: Set[str] = {".ppt", ".pptx"}
 
 ALL_DOC_SUFFIXES = PDF_SUFFIXES | WORD_SUFFIXES | TEXT_SUFFIXES | SPREADSHEET_SUFFIXES | PPT_SUFFIXES
+
+# Content-Type prefix -> the suffix the payload is saved under. This is the one
+# place that decides "this response is a document, not a web page": the binary
+# check and the suffix lookup used to be separate lists, and
+# `application/msword` (Word 97-2003 .doc) matched neither -- so it fell through
+# to the HTML path and was decoded as a page, returning mojibake with a success
+# status. A suffix absent from ALL_DOC_SUFFIXES means "a document we recognise
+# but cannot parse", and the caller says so rather than guessing.
+DOCUMENT_CONTENT_TYPES = {
+    "application/pdf": ".pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml": ".docx",
+    "application/vnd.ms-word": ".doc",
+    "application/msword": ".doc",
+    "application/vnd.ms-excel": ".xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml": ".xlsx",
+    "application/vnd.ms-powerpoint": ".ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml": ".pptx",
+}
+
+# The generic "unknown binary" type. Anything else that is not a document we
+# recognise is a page as far as this tool knows.
+GENERIC_BINARY_CONTENT_TYPE = "application/octet-stream"
+
+
+def _match_document_content_type(content_type: str) -> str:
+    """The suffix *content_type* declares, or "" when it is not a document type."""
+    ct_lower = (content_type or "").lower()
+    for ct_prefix, suffix in DOCUMENT_CONTENT_TYPES.items():
+        if ct_prefix in ct_lower:
+            return suffix
+    return ""
 
 _CHARSET_RE = re.compile(r'charset\s*=\s*["\']?\s*([\w\-]+)', re.IGNORECASE)
 _META_CHARSET_RE = re.compile(rb'<meta[^>]+charset\s*=\s*["\']?\s*([\w\-]+)', re.IGNORECASE)
@@ -105,14 +141,12 @@ def _conf_str(value, default: str = "") -> str:
 
 def _fetch_provider() -> str:
     """The fetch backend: "direct" (default, fetch and parse locally),
-    "deepseek" (DeepSeek's official Fetch API, returns the page as Markdown),
-    "olostep" (Olostep's Scrape API, returns the rendered page as Markdown)
-    or "webrouter" (WebRouter's extract, returns the page as Markdown).
+    or an explicitly selected Markdown provider: DeepSeek, Olostep, SerpApi or WebRouter.
     Unknown values fail loudly so a typo never silently changes backends."""
     provider = _conf_str(_tools_web_fetch_conf().get("provider"), "direct").lower()
-    if provider not in ("direct", "deepseek", "olostep", "webrouter"):
+    if provider not in ("direct", "deepseek", "olostep", "serpapi", "webrouter"):
         raise ValueError(
-            f"Unknown tools.web_fetch.provider {provider!r}; expected 'direct', 'deepseek', 'olostep' or 'webrouter'"
+            f"Unknown tools.web_fetch.provider {provider!r}; expected 'direct', 'deepseek', 'olostep', 'serpapi' or 'webrouter'"
         )
     return provider
 
@@ -278,6 +312,7 @@ class WebFetch(BaseTool):
     """Tool for fetching web pages and remote document files"""
 
     name: str = "web_fetch"
+    external_content: bool = True
     description: str = (
         "Fetch content from a http/https URL. For web pages, extracts readable text. "
         "For document files (PDF, Word, TXT, Markdown, Excel, PPT), downloads and parses the file content. "
@@ -312,8 +347,7 @@ class WebFetch(BaseTool):
 
         # SSRF guard: reject URLs that resolve to private/loopback/link-local/
         # cloud-metadata addresses before any request is issued. Applies to
-        # every backend, including DeepSeek Fetch, Olostep and WebRouter (the
-        # URL still leaves this machine's policy boundary via their API).
+        # every backend, including those that send the URL to a third party.
         try:
             validate_url_safe(url)
         except ValueError as e:
@@ -333,6 +367,8 @@ class WebFetch(BaseTool):
         if provider == "olostep":
             return self._fetch_olostep(url)
 
+        if provider == "serpapi":
+            return self._fetch_serpapi(url)
         if provider == "webrouter":
             return self._fetch_webrouter(url)
 
@@ -483,6 +519,42 @@ class WebFetch(BaseTool):
         if not content.strip():
             return ToolResult.fail(f"Error: Olostep returned no content for URL: {url}")
         return ToolResult.success(f"Title: {title}\n\nContent:\n{content}")
+
+    def _fetch_serpapi(self, url: str) -> ToolResult:
+        key = serpapi.api_key(conf())
+        try:
+            data = serpapi.request_json({"engine": "extract", "url": url}, key,
+                                        connect_timeout=DEFAULT_TIMEOUT, read_timeout=SERPAPI_EXTRACT_READ_TIMEOUT,
+                                        max_bytes=MAX_FILE_SIZE, read_seconds=PAGE_READ_SECONDS)
+        except serpapi.SerpApiError as e:
+            return ToolResult.fail(f"Error: {e}")
+
+        content = serpapi.text(data.get("markdown"), key)
+        if not content.strip():
+            return ToolResult.fail("Error: SerpApi Extract returned no Markdown.")
+        info = data.get("page_information")
+        info = info if isinstance(info, dict) else {}
+        final_url = info.get("final_url")
+        if final_url and final_url != url:
+            if not isinstance(final_url, str):
+                return ToolResult.fail("Error: Invalid SerpApi Extract final URL.")
+            try:
+                validate_url_safe(final_url)
+            except ValueError:
+                return ToolResult.fail("Error: SerpApi Extract final URL blocked by URL safety checks.")
+        title = serpapi.text(info.get("title"), key)
+        output = f"Title: {title.strip() or 'Untitled'}\n\nContent:\n{content}"
+        try:
+            encoded = output.encode("utf-8")
+        except UnicodeEncodeError:
+            return ToolResult.fail("Error: Invalid Unicode in SerpApi Extract response.")
+        if len(encoded) > DEFAULT_MAX_BYTES or output.count("\n") >= DEFAULT_MAX_LINES:
+            marker = "\n[Content truncated]"
+            # Markdown paragraphs can be a single long line. Keep a valid UTF-8
+            # prefix of it rather than discarding the entire paragraph.
+            prefix = encoded[:DEFAULT_MAX_BYTES - len(marker)].decode("utf-8", errors="ignore")
+            output = "\n".join(prefix.split("\n", DEFAULT_MAX_LINES - 1)[:DEFAULT_MAX_LINES - 1]) + marker
+        return ToolResult.success(output)
 
     # ---- Safe request helper ----
 
@@ -786,32 +858,13 @@ class WebFetch(BaseTool):
     @staticmethod
     def _is_binary_content_type(content_type: str) -> bool:
         """Check if Content-Type indicates a binary/document response."""
-        binary_types = [
-            "application/pdf",
-            "application/vnd.openxmlformats",
-            "application/vnd.ms-excel",
-            "application/vnd.ms-powerpoint",
-            "application/octet-stream",
-        ]
-        ct_lower = content_type.lower()
-        return any(bt in ct_lower for bt in binary_types)
+        if _match_document_content_type(content_type):
+            return True
+        return GENERIC_BINARY_CONTENT_TYPE in (content_type or "").lower()
 
     def _handle_download_by_content_type(self, url: str, response: requests.Response, content_type: str) -> ToolResult:
         """Handle a URL that returned binary content instead of HTML."""
-        ct_lower = content_type.lower()
-        suffix_map = {
-            "application/pdf": ".pdf",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml": ".docx",
-            "application/vnd.ms-excel": ".xls",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml": ".xlsx",
-            "application/vnd.ms-powerpoint": ".ppt",
-            "application/vnd.openxmlformats-officedocument.presentationml": ".pptx",
-        }
-        detected_suffix = None
-        for ct_prefix, ext in suffix_map.items():
-            if ct_prefix in ct_lower:
-                detected_suffix = ext
-                break
+        detected_suffix = _match_document_content_type(content_type) or None
 
         if detected_suffix and detected_suffix in ALL_DOC_SUFFIXES:
             # Content-Type selects the parser, not a different network URL.

@@ -25,6 +25,7 @@ from agent.guest import policy, store
 from agent.guest.access import LoginLimiter, login_limiter
 from agent.guest.paths import GuestPathError, PathGuard
 from agent.guest.profile import guests_root, write_profile
+from tests.sleep_stub import stub_sleep
 
 
 @pytest.fixture
@@ -207,6 +208,22 @@ def test_a_new_reference_waits_for_the_owner_but_its_note_does_not(guest_env, tm
     eff, pending = policy.meet(confirmed, current)
     assert eff["references"] == [{"path": str(docs), "note": "Product docs"}]
     assert pending == [f"references: add {extra}"]
+
+
+@pytest.mark.parametrize("confirmed_domains, current_domains, kept, pending", [
+    (["example.com"], ["docs.example.com"], ["docs.example.com"], []),
+    (["example.com"], ["other.com"], [], ["network: allow other.com"]),
+    (["docs.example.com"], ["example.com"], [], ["network: allow example.com"]),
+    (["example.com"], ["docs.example.com", "other.com"], ["docs.example.com"], ["network: allow other.com"]),
+])
+def test_network_domain_narrowing_applies_and_widening_stays_pending(confirmed_domains, current_domains, kept, pending):
+    from agent.guest.profile import normalize_config
+
+    confirmed = normalize_config({"network": {"enabled": True, "allow_domains": confirmed_domains}})[0]
+    current = normalize_config({"network": {"enabled": True, "allow_domains": current_domains}})[0]
+    eff, actual_pending = policy.meet(confirmed, current)
+    assert eff["network"] == {"enabled": bool(kept), "allow_domains": kept}
+    assert actual_pending == pending
 
 
 def test_references_reach_the_prompt_with_their_notes():
@@ -738,7 +755,7 @@ def test_the_console_stays_reachable_when_an_address_cannot_be_bound(monkeypatch
                 raise OSError("bind failed")
 
     channel = WebChannel.__wrapped__.__new__(WebChannel.__wrapped__)
-    monkeypatch.setattr("channel.web.core.channel.time.sleep", lambda s: None)
+    stub_sleep(monkeypatch)
 
     free = {("127.0.0.1", 9899)}
     server = channel._bind_again(lambda h, p: FakeServer(h, p, free), ("10.9.9.9", 9900), ("0.0.0.0", 9899))

@@ -1,4 +1,4 @@
-"""Web Search tool. Supports eighteen backends with a unified response format:
+"""Web Search tool. Supports nineteen backends with a unified response format:
   - deepseek (https://api-docs.deepseek.com/guides/search, official Search API)
   - bocha   (https://open.bochaai.com)
   - zhipu   (https://docs.bigmodel.cn/cn/guide/tools/web-search)
@@ -16,13 +16,14 @@
   - searchapi (https://www.searchapi.io, Google SERP API)
   - searxng (https://docs.searxng.org, self-hosted meta search engine)
   - keenable (https://keenable.ai, keyless tier behind an explicit opt-in)
+  - serpapi (https://serpapi.com, Google organic search)
   - webrouter (https://docs.webrouter.net, open-source library that routes one
     search across many search APIs with fallback; keyless, behind an explicit opt-in)
 
 Provider selection
   - strategy 'auto' (default): pick the first configured provider in the
     canonical order [deepseek, bocha, qianfan, zhipu, cowagent, linkai, anysearch,
-    serply, tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng, keenable, webrouter].
+    serply, tavily, outcrawl, firecrawl, context, specstream, olostep, searchapi, searxng, keenable, serpapi, webrouter].
     Keenable counts as configured with a key or with the explicit `keenable_anonymous` opt-in (same contract as
     `anysearch_anonymous`). WebRouter counts as configured with the explicit `webrouter_enabled` opt-in once the
     optional `webrouter` package is installed. When the caller passes an explicit `provider`
@@ -54,6 +55,7 @@ Credentials
   - keenable: tools.web_search.keenable_api_key -> env KEENABLE_API_KEY (optional,
               only lifts the rate limits of the keyless public endpoint);
               keyless use is opt-in via tools.web_search.keenable_anonymous
+  - serpapi : tools.web_search.serpapi_api_key -> env SERPAPI_API_KEY
   - webrouter: no key of its own; opt-in via tools.web_search.webrouter_enabled.
               Keyless only: environment, profile and chat keys are not forwarded.
 """
@@ -69,6 +71,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 
 from agent.tools.base_tool import BaseTool, ToolResult
+from agent.tools.utils import serpapi
 from common.log import logger
 from config import conf
 
@@ -82,9 +85,9 @@ DEFAULT_TIMEOUT = 30
 # anysearch, serply (global Google/Bing SERP, last since it isn't
 # benchmarked against the Chinese-market providers above), tavily, outcrawl,
 # firecrawl, context, specstream, olostep, searchapi, searxng, keenable (global index, keyless tier behind an explicit
-# opt-in; placed last so any provider the user paid for wins), webrouter (keyless
-# routing library behind an explicit opt-in, also last for the same reason).
-PROVIDER_ORDER = ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "webrouter")
+# opt-in), then serpapi so it never displaces an existing auto route.
+# WebRouter is last and requires a separate keyless opt-in.
+PROVIDER_ORDER = ("deepseek", "bocha", "qianfan", "zhipu", "cowagent", "linkai", "anysearch", "serply", "tavily", "outcrawl", "firecrawl", "context", "specstream", "olostep", "searchapi", "searxng", "keenable", "serpapi", "webrouter")
 
 PROVIDER_LABELS = {
     "bocha":   "Bocha",
@@ -104,6 +107,7 @@ PROVIDER_LABELS = {
     "searchapi": "SearchApi",
     "searxng": "SearXNG",
     "keenable": "Keenable",
+    "serpapi": "SerpApi",
     "webrouter": "WebRouter",
 }
 
@@ -182,6 +186,8 @@ def _get_api_key(provider: str) -> str:
     if provider == "searchapi":
         key = _conf_str(_tools_web_search_conf().get("searchapi_api_key"), "")
         return key or os.environ.get("SEARCHAPI_API_KEY", "").strip()
+    if provider == "serpapi":
+        return serpapi.api_key(conf())
     if provider == "keenable":
         key = _conf_str(_tools_web_search_conf().get("keenable_api_key"), "")
         return key or os.environ.get("KEENABLE_API_KEY", "").strip()
@@ -256,8 +262,8 @@ def disabled_providers() -> List[str]:
 
 def configured_providers() -> List[str]:
     """Configured providers in canonical order. anysearch and keenable qualify
-    with a real key OR an explicit anonymous opt-in (still last in fallback
-    order); nothing goes keyless unless the user turned it on. searxng
+    with a real key OR an explicit anonymous opt-in; nothing goes keyless
+    unless the user turned it on. searxng
     qualifies when an instance URL is configured. Providers listed in
     tools.web_search.disabled_providers are skipped."""
     disabled = set(disabled_providers())
@@ -289,6 +295,7 @@ class WebSearch(BaseTool):
     """Tool for searching the web across multiple providers."""
 
     name: str = "web_search"
+    external_content: bool = True
     description: str = "Search the web for real-time information. Returns titles, URLs, and snippets."
 
     params: dict = {
@@ -423,7 +430,7 @@ class WebSearch(BaseTool):
             return ToolResult.fail(
                 "Error: No search provider configured. "
                 "Configure one of BOCHA_API_KEY / zhipu_ai_api_key / qianfan_api_key / linkai_api_key / "
-                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL, or manually install webrouter>=0.17 (Python 3.11+) "
+                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL / SERPAPI_API_KEY, or manually install webrouter>=0.17 (Python 3.11+) "
                 "and turn on tools.web_search.webrouter_enabled."
             )
 
@@ -447,7 +454,7 @@ class WebSearch(BaseTool):
             if provider == "cowagent":
                 return self._search_cowagent(query, count, freshness, summary)
             if provider == "linkai":
-                return self._search_linkai(query, count, freshness)
+                return self._search_linkai(query, count, freshness, summary)
             if provider == "deepseek":
                 return self._search_deepseek(query, count, freshness, summary)
             if provider == "anysearch":
@@ -472,6 +479,8 @@ class WebSearch(BaseTool):
                 return self._search_searxng(query, count)
             if provider == "keenable":
                 return self._search_keenable(query, count, freshness, summary)
+            if provider == "serpapi":
+                return self._search_serpapi(query, count)
             if provider == "webrouter":
                 return self._search_webrouter(query, count, freshness)
             return ToolResult.fail(f"Error: Unknown provider '{provider}'")
@@ -671,7 +680,7 @@ class WebSearch(BaseTool):
     # LinkAI (plugin)
     # ------------------------------------------------------------------
 
-    def _search_linkai(self, query: str, count: int, freshness: str) -> ToolResult:
+    def _search_linkai(self, query: str, count: int, freshness: str, summary: bool) -> ToolResult:
         api_key = _get_api_key("linkai")
         api_base = (conf().get("linkai_api_base") or "https://api.link-ai.tech").rstrip("/")
         url = f"{api_base}/v1/plugin/execute"
@@ -679,7 +688,9 @@ class WebSearch(BaseTool):
         from common.utils import get_cloud_headers
         headers = get_cloud_headers(api_key)
 
-        payload = {"code": "web-search", "args": {"query": query, "count": count, "freshness": freshness}}
+        payload = {"code": "web-search",
+                   "args": {"query": query, "count": count, "freshness": freshness,
+                            "summary": bool(summary)}}
         logger.debug(f"[WebSearch] linkai: query='{query}', count={count}")
         resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
 
@@ -703,26 +714,30 @@ class WebSearch(BaseTool):
                     "total": 1, "count": 1, "results": [{"content": raw}],
                 })
 
-        if isinstance(raw, dict):
-            pages = (raw.get("webPages") or {}).get("value", []) or []
-            if pages:
-                results = []
-                for p in pages:
-                    item = {
-                        "title": p.get("name", ""),
-                        "url": p.get("url", ""),
-                        "snippet": p.get("snippet", ""),
-                        "siteName": p.get("siteName", ""),
-                        "datePublished": p.get("datePublished") or p.get("dateLastCrawled", ""),
-                    }
-                    if p.get("summary"):
-                        item["summary"] = p["summary"]
-                    results.append(item)
-                total = (raw.get("webPages") or {}).get("totalEstimatedMatches", len(results))
-                return ToolResult.success({
-                    "query": query, "backend": "linkai",
-                    "total": total, "count": len(results), "results": results,
-                })
+        if isinstance(raw, dict) and "webPages" in raw:
+            # Same shape bocha documents: a no-result query comes back with
+            # `"webPages": null` or an empty `value`, not with a missing key.
+            # Reporting that as one hit made the model answer "found 1 result"
+            # with nothing to cite, so an empty page has to stay empty.
+            web_pages = raw.get("webPages") or {}
+            pages = web_pages.get("value", []) or []
+            results = []
+            for p in pages:
+                item = {
+                    "title": p.get("name", ""),
+                    "url": p.get("url", ""),
+                    "snippet": p.get("snippet", ""),
+                    "siteName": p.get("siteName", ""),
+                    "datePublished": p.get("datePublished") or p.get("dateLastCrawled", ""),
+                }
+                if p.get("summary"):
+                    item["summary"] = p["summary"]
+                results.append(item)
+            total = web_pages.get("totalEstimatedMatches", len(results))
+            return ToolResult.success({
+                "query": query, "backend": "linkai",
+                "total": total, "count": len(results), "results": results,
+            })
 
         return ToolResult.success({
             "query": query, "backend": "linkai",
@@ -1462,6 +1477,48 @@ class WebSearch(BaseTool):
             })
         return ToolResult.success({
             "query": query, "backend": "searchapi",
+            "total": len(results), "count": len(results), "results": results,
+        })
+
+    # ------------------------------------------------------------------
+    # SerpApi
+    # ------------------------------------------------------------------
+
+    def _search_serpapi(self, query: str, count: int) -> ToolResult:
+        key = _get_api_key("serpapi")
+        try:
+            data = serpapi.request_json({"engine": "google", "q": query}, key,
+                                        connect_timeout=DEFAULT_TIMEOUT, read_timeout=DEFAULT_TIMEOUT,
+                                        max_bytes=2 * 1024 * 1024, read_seconds=DEFAULT_TIMEOUT)
+        except serpapi.SerpApiError as e:
+            return ToolResult.fail(f"Error: {e}")
+
+        pages = data.get("organic_results", [] if "search_metadata" in data else None)
+        if not isinstance(pages, list):
+            return ToolResult.fail("Error: Invalid SerpApi organic results.")
+        results = []
+        for page in pages:
+            if not isinstance(page, dict):
+                continue
+            url = serpapi.text(page.get("link"), key)
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                    continue
+            except ValueError:
+                continue
+            results.append({
+                "title": serpapi.text(page.get("title"), key), "url": url,
+                "snippet": serpapi.text(page.get("snippet"), key),
+                "siteName": serpapi.text(page.get("source"), key),
+                "datePublished": serpapi.text(page.get("date"), key),
+            })
+            if len(results) >= min(count, 10):
+                break
+        if pages and not results:
+            return ToolResult.fail("Error: No usable links in SerpApi organic results.")
+        return ToolResult.success({
+            "query": serpapi.text(query, key), "backend": "serpapi",
             "total": len(results), "count": len(results), "results": results,
         })
 

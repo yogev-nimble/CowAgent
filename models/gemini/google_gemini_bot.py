@@ -40,11 +40,16 @@ def _openai_usage(usage_meta) -> dict:
     """
     if not isinstance(usage_meta, dict) or not usage_meta:
         return {}
-    return {
+    usage = {
         "prompt_tokens": usage_meta.get("promptTokenCount", 0),
         "completion_tokens": _completion_tokens(usage_meta),
         "total_tokens": usage_meta.get("totalTokenCount", 0),
     }
+    # Cache hits are part of promptTokenCount, and absent when nothing was cached.
+    cached = usage_meta.get("cachedContentTokenCount")
+    if cached:
+        usage["prompt_tokens_details"] = {"cached_tokens": cached}
+    return usage
 
 
 _THINKING_LEVEL_MODELS = ("gemini-4",)
@@ -611,6 +616,13 @@ class GoogleGeminiBot(Bot):
             
             # Generation config
             gen_config = {}
+            # The agent passes the model's catalogued max_output_tokens as
+            # `max_tokens` and each bot is expected to send it on to its
+            # provider; `call_vision` above and `openai_compatible_bot` both do.
+            # Dropping it here left every Gemini agent call on Google's default
+            # output budget, whatever the catalog said the model allows.
+            if kwargs.get("max_tokens") is not None:
+                gen_config["maxOutputTokens"] = kwargs["max_tokens"]
             if kwargs.get("temperature") is not None:
                 gen_config["temperature"] = kwargs["temperature"]
             thinking_level = _thinking_level(model_name, kwargs.get("reasoning_effort"))
@@ -1004,14 +1016,10 @@ class GoogleGeminiBot(Bot):
                     )
                 }]
             }
-            if last_usage_meta is not None:
-                # Map Gemini's usageMetadata to the OpenAI usage shape the agent
-                # reads (prompt_tokens is what the context indicator needs).
-                final_chunk["usage"] = {
-                    "prompt_tokens": last_usage_meta.get("promptTokenCount", 0),
-                    "completion_tokens": _completion_tokens(last_usage_meta),
-                    "total_tokens": last_usage_meta.get("totalTokenCount", 0),
-                }
+            usage = _openai_usage(last_usage_meta)
+            if usage:
+                # prompt_tokens is what the context indicator needs.
+                final_chunk["usage"] = usage
             yield final_chunk
                     
         except Exception as e:

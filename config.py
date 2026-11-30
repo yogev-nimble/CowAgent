@@ -338,6 +338,20 @@ available_setting = {
     # or mobile client (no config.json yet) is tightened to the stricter
     # workspace-write in load_config(); docker/source stay at full-access.
     "agent_permission_mode": "full-access",
+    # Optional hardening, all off so an upgrade changes nothing.
+    # mark_external_content: results of tools that read the outside world (web
+    # pages, search results, browser, MCP servers) reach the model inside a
+    # boundary that marks them as data, not instructions, followed by a reminder
+    # of the user's request for that turn.
+    # sandbox: in read-only and workspace-write sessions, shell commands run in
+    # an OS sandbox (macOS Seatbelt, Linux bubblewrap) that enforces the same
+    # write boundary. Where no sandbox is available commands run as before and
+    # the reason is logged. sandbox_network: false also blocks outbound network.
+    "agent_security": {
+        "mark_external_content": False,
+        "sandbox": False,
+        "sandbox_network": True,
+    },
     # In-process sub agents: the Agent hands a self-contained task to a
     # short-lived worker with its own context, and gets back only the result.
     # Set enabled to false to withhold the subagent tool entirely.
@@ -347,6 +361,14 @@ available_setting = {
         "max_depth": 1,          # 1 = only the main Agent may spawn (range 1-5)
         "max_concurrent": 3,     # parallel sub agents per spawn call (range 1-10)
         "timeout_seconds": 300,  # budget for one spawn call (range 10-3600)
+    },
+    # Background tasks with approvals: their tools, board, pages and notices.
+    # Set in this file only. With enabled false none of it is shown, nothing
+    # is stored and scheduled tasks run exactly as before.
+    "task": {
+        "enabled": False,
+        "max_concurrency": 2,     # tasks running at the same time (range 1-10); scheduled runs don't count
+        "notify_webhook": "",     # optional URL that receives a JSON POST per notice
     },
     # Delegation between configured agents. Unlike a sub agent, the target is a
     # standing peer that answers in its own workspace. The call is synchronous:

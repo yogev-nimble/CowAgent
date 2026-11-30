@@ -573,10 +573,16 @@ def _real(path: str, cwd: Optional[str]) -> str:
     return os.path.realpath(os.path.join(cwd or os.getcwd(), expanded))
 
 
+def _temp_roots() -> List[str]:
+    # The same temp dirs the shell sandbox leaves writable: on macOS the
+    # per-user temp dir is not /tmp, yet scripts write to /tmp all the time.
+    return [tempfile.gettempdir()] + (["/tmp"] if os.name != "nt" else [])
+
+
 def _normalize_roots(roots: Optional[Iterable[str]], cwd: Optional[str]) -> List[str]:
     """Absolute, de-duplicated write roots, always including cwd and temp."""
     out: List[str] = []
-    for root in list(roots or []) + [cwd, tempfile.gettempdir()]:
+    for root in list(roots or []) + [cwd] + _temp_roots():
         if not root:
             continue
         try:
@@ -775,6 +781,18 @@ def _check_read_only(tool_name: str, args: Dict[str, Any], shell: Optional[str])
 
     if tool_name == "bash":
         return _check_bash_read_only(args, shell)
+
+    if tool_name not in _KNOWN_TOOLS:
+        from agent import plugin
+        writes = plugin.tool_writes(tool_name)
+        if writes is not None:
+            if writes:
+                return _deny(
+                    f"'{tool_name}' comes from a plugin that declares write access, "
+                    f"and this session is read-only.",
+                    READ_ONLY,
+                )
+            return ALLOW
 
     if tool_name not in _KNOWN_TOOLS and _MUTATING_NAME_RE.search(tool_name):
         return _deny(

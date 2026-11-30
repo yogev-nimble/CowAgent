@@ -3,7 +3,7 @@ title: web_search - Web 検索
 description: "web_search ツールはリアルタイムの情報やニュースを検索します。Bocha、Tavily、Serply、SearXNG など複数の検索バックエンドに対応し、Web コンソールで設定できます。"
 ---
 
-インターネットからリアルタイム情報、ニュース、リサーチなどを検索します。Bocha、百度 Qianfan、智谱（Zhipu）、CowAgent、LinkAI、DeepSeek、AnySearch、Serply、Tavily、Outcrawl、Firecrawl、Context.dev、SpecStream、Olostep、SearchApi、SearXNG、Keenable、WebRouter の 18 のバックエンドに対応しています。Keenable には匿名モード（API Key 不要）があり、WebRouter も API Key 不要で、いずれも明示的に有効化します。各プロバイダーは認証情報（または匿名モードのオプトイン）を設定すると利用可能になります。
+インターネットからリアルタイム情報、ニュース、リサーチなどを検索します。Bocha、百度 Qianfan、智谱（Zhipu）、CowAgent、LinkAI、DeepSeek、AnySearch、Serply、Tavily、Outcrawl、Firecrawl、Context.dev、SpecStream、Olostep、SearchApi、SearXNG、Keenable、SerpApi、WebRouter の 19 のバックエンドに対応しています。Keenable には匿名モード（API Key 不要）があり、WebRouter も API Key 不要で、いずれも明示的に有効化します。各プロバイダーは認証情報（または匿名モードのオプトイン）を設定すると利用可能になります。
 
 <Tip>
   [Web コンソール](/ja/channels/web) の「モデル管理 → 検索」パネルから、プロバイダーと戦略を可視化して設定するのが推奨です。設定ファイルを手動で編集する必要はありません。
@@ -31,6 +31,11 @@ description: "web_search ツールはリアルタイムの情報やニュース�
 | SearXNG | `tools.web_search.searxng_url`（セルフホスト型インスタンス URL、API Key 不要） | [SearXNG](https://docs.searxng.org/) |
 | Keenable | オプション設定 `tools.web_search.keenable_api_key`、または `keenable_anonymous: true` で Key なし利用 | [Keenable](https://keenable.ai) |
 | WebRouter | Key 不要。`webrouter_enabled: true` を設定し `pip install "webrouter>=0.17"`（Python 3.11+） | [WebRouter](https://github.com/Nimbleway/webrouter)（[ドキュメント](https://docs.webrouter.net)） |
+| SerpApi | `tools.web_search.serpapi_api_key` または環境変数 `SERPAPI_API_KEY` | [SerpApi ダッシュボード](https://serpapi.com/manage-api-key)（[Google 検索 API](https://serpapi.com/search-api)） |
+
+SerpApi は Google の自然検索結果を 1 ページだけ取得し、`count` 件まで（最大 10 件）返します。ページ送り、要約の生成、`freshness` による絞り込みは行いません。呼び出しには SerpApi アカウントの利用枠を使用します。キーを追加しても既存の自動選択順は変わりません。
+
+検索と Extract はリクエスト URL に `api_key` を含めます。HTTP クライアントやプロキシのログには、警告も含めて URL 全体が記録されることがあるため、保存や共有の前にキーを取り除いてください。直接取得と同じく、CowAgent はチャンクを読み取るたびに転送期限を確認します。サーバーが少しずつデータを送り続ける場合は、期限を超えることがあります。
 
 Context.dev はクエリに関連する Highlights をスニペットとして取得します。利用できない場合は検索結果の説明と明示し、不完全なレスポンスはエラーにします。`freshness` と `summary` は無視され、呼び出しには設定したアカウントのクレジットを使用します。
 
@@ -51,7 +56,7 @@ WebRouter は手動インストールする Key 不要のオプションです�
 }
 ```
 
-- `auto`（デフォルト）：Agent が設定済みのプロバイダーから自動的に選択し、1 回のタスク内で複数回呼び出し、異なるプロバイダーを切り替えてより包括的な結果を取得できます。未指定の場合は `deepseek → bocha → qianfan → zhipu → cowagent → linkai → anysearch → serply → tavily → outcrawl → firecrawl → context → specstream → olostep → searchapi → searxng → keenable → webrouter` の順でフォールバックします。
+- `auto`（デフォルト）：Agent が設定済みのプロバイダーから自動的に選択し、1 回のタスク内で複数回呼び出し、異なるプロバイダーを切り替えてより包括的な結果を取得できます。未指定の場合は `deepseek → bocha → qianfan → zhipu → cowagent → linkai → anysearch → serply → tavily → outcrawl → firecrawl → context → specstream → olostep → searchapi → searxng → keenable → serpapi → webrouter` の順でフォールバックします。
 
 - `fixed`：`provider` で指定したプロバイダーに固定。該当プロバイダーの認証情報が欠けている場合は自動的に auto の順序にフォールバックします。
 
@@ -66,6 +71,6 @@ WebRouter は手動インストールする Key 不要のオプションです�
 | `provider` | string | いいえ | `auto` 戦略で複数プロバイダーを設定している場合に表示。単回のプロバイダー切り替えに使用 |
 
 <Note>
-  18 社のプロバイダーがいずれも未設定（Key もインスタンス URL も Key なし利用のオプトインもない）の場合、このツールは Agent に登録されません。
+  19 社のプロバイダーがいずれも未設定（Key もインスタンス URL も Key なし利用のオプトインもない）の場合、このツールは Agent に登録されません。
 </Note>
 
