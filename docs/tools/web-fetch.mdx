@@ -92,13 +92,7 @@ no key: with none it uses keyless extract backends.
 }
 ```
 
-The backend needs the `webrouter` package (`pip install webrouter`, Python
-3.11+). WebRouter also reads provider keys from the process environment (such
-as `TAVILY_API_KEY` or `FIRECRAWL_API_KEY`) and adds those providers to its
-routing, so fetches it sends to them are billed to those keys. The page is
-fetched by those hosted APIs, not from this machine. The SSRF guard still
-applies to the URL, and document URLs (PDF, Word, etc.) are still downloaded
-and parsed locally.
+Install manually with `pip install "webrouter>=0.17"` (Python 3.11+); neither requirements list nor the default image install includes it. This integration uses `use_environment=False` and forwards no environment, profile or chat credentials. WebRouter 0.17 can send the URL to Nimble, Tavily, Jina Reader, Firecrawl and Keenable, in that order, so fallback may send it to more than one hosted service. The existing SSRF guard still runs first (when enabled); document URLs (PDF, Word, etc.) are still downloaded and parsed locally.
 
 <Note>
   The default `direct` backend only retrieves static HTML. For pages that require JavaScript rendering (such as SPAs), switch to the DeepSeek or Olostep backend above, or use the `browser` tool.

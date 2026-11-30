@@ -55,15 +55,14 @@ Credentials
               only lifts the rate limits of the keyless public endpoint);
               keyless use is opt-in via tools.web_search.keenable_anonymous
   - webrouter: no key of its own; opt-in via tools.web_search.webrouter_enabled.
-              WebRouter reads provider keys (TAVILY_API_KEY, EXA_API_KEY, ...)
-              from the process environment and adds those providers to its
-              routing; with none it uses keyless search backends.
+              Keyless only: environment, profile and chat keys are not forwarded.
 """
 
 import importlib.util
 import json
 import math
 import os
+import sys
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode, urlsplit
 
@@ -218,9 +217,16 @@ def _webrouter_enabled() -> bool:
 
 
 def webrouter_installed() -> bool:
-    """Whether the optional `webrouter` package (import name `web_router`) is
-    installed. It needs Python 3.11+, so it is not in requirements.txt."""
-    return importlib.util.find_spec("web_router") is not None
+    """Whether a compatible manually installed WebRouter is available."""
+    if sys.version_info < (3, 11) or importlib.util.find_spec("web_router") is None:
+        return False
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        release = tuple(int(part) for part in version("webrouter").split(".")[:2])
+        return release >= (0, 17)
+    except (PackageNotFoundError, ValueError):
+        return False
 
 
 def webrouter_available() -> bool:
@@ -417,7 +423,8 @@ class WebSearch(BaseTool):
             return ToolResult.fail(
                 "Error: No search provider configured. "
                 "Configure one of BOCHA_API_KEY / zhipu_ai_api_key / qianfan_api_key / linkai_api_key / "
-                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL, or turn on tools.web_search.webrouter_enabled."
+                "deepseek_api_key / anysearch_api_key / SERPLY_API_KEY / TAVILY_API_KEY / OUTCRAWL_API_KEY / FIRECRAWL_API_KEY / CONTEXT_DEV_API_KEY / SPECSTREAM_API_KEY / OLOSTEP_API_KEY / SEARCHAPI_API_KEY / SEARXNG_URL, or manually install webrouter>=0.17 (Python 3.11+) "
+                "and turn on tools.web_search.webrouter_enabled."
             )
 
         # Always log the routing decision so multi-provider deployments can
@@ -1530,9 +1537,10 @@ class WebSearch(BaseTool):
         logger.debug(f"[WebSearch] webrouter: query='{query}', count={count}, recency={recency}")
         try:
             # data_apis=False keeps the results to plain web pages.
-            resp = WebRouter().search(
-                query, max_results=count, recency=recency, timeout=DEFAULT_TIMEOUT, data_apis=False,
-            )
+            with WebRouter(use_environment=False) as router:
+                resp = router.search(
+                    query, max_results=count, recency=recency, timeout=DEFAULT_TIMEOUT, data_apis=False,
+                )
         except Exception as e:
             # When every backend fails, the message lists each one's error and
             # can run long, so the agent gets the start of it.

@@ -2980,21 +2980,19 @@ class ModelsHandler:
     def _set_webrouter_enabled(self, data: dict) -> str:
         """Turn the WebRouter search provider on or off (``webrouter_enabled``).
 
-        WebRouter has no key of its own: it reads provider keys from the
-        environment, so a key sent here is refused rather than stored.
+        This integration is keyless only; keys sent here are refused.
         """
         from agent.tools.web_search.web_search import webrouter_installed
 
         api_key = (data.get("api_key") or "").strip() if isinstance(data.get("api_key"), str) else ""
         if api_key:
             return json.dumps({"status": "error", "message": (
-                "WebRouter takes no API key here; it reads provider keys such as "
-                "TAVILY_API_KEY from the environment. Save with the field empty."
+                "WebRouter is keyless only here. Save with the field empty."
             )})
         enabled = bool(data.get("anonymous", False))
         if enabled and not webrouter_installed():
             return json.dumps({"status": "error", "message": (
-                "The webrouter package is not installed. Run: pip install webrouter (Python 3.11+)."
+                'Install a compatible package manually: pip install "webrouter>=0.17" (Python 3.11+).'
             )})
 
         local_config = conf()

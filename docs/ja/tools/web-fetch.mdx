@@ -92,11 +92,7 @@ Key は不要で、Key がない場合は Key 不要の抽出バックエンド�
 }
 ```
 
-このバックエンドには `webrouter` パッケージ（`pip install webrouter`、Python 3.11+）が必要です。
-WebRouter はプロセスの環境変数にあるプロバイダーの Key（`TAVILY_API_KEY`、`FIRECRAWL_API_KEY` など）も読み取って
-そのプロバイダーをルーティングに加えるため、そこへ送られた取得はその Key に課金されます。ページはこれらのホスト型 API が取得し、
-このマシンからは取得しません。SSRF ガードは引き続きこの URL に適用され、ドキュメント URL（PDF、Word など）は
-引き続きローカルでダウンロード・解析されます。
+Python 3.11+ で `pip install "webrouter>=0.17"` を手動実行します。両方の依存関係リストとデフォルトイメージのインストールには含まれません。本連携は `use_environment=False` を指定し、環境変数・プロファイル・チャットの認証情報を渡しません。WebRouter 0.17 は Nimble、Tavily、Jina Reader、Firecrawl、Keenable の順に試し、フォールバックで同じ URL を複数のホスト型サービスへ送ることがあります。既存の SSRF ガード（有効時）は引き続き先に実行され、ドキュメント URL（PDF、Word など）はローカルでダウンロード・解析されます。
 
 <Note>
   デフォルトの `direct` バックエンドは静的 HTML のみ取得できます。JavaScript レンダリングが必要なページ（SPA など）は、上記の DeepSeek または Olostep バックエンドに切り替えるか、`browser` ツールを使用してください。

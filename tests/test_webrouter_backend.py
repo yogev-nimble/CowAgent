@@ -35,6 +35,7 @@ def _stub_web_router(client):
     """A stand-in `web_router` module whose WebRouter() returns `client`."""
     module = types.ModuleType("web_router")
     module.WebRouter = MagicMock(return_value=client)
+    client.__enter__.return_value = client
     return patch.dict(sys.modules, {"web_router": module})
 
 
@@ -53,6 +54,12 @@ class TestWebRouterOptIn(unittest.TestCase):
                 patch.object(web_search_module, "webrouter_installed", return_value=installed), \
                 patch.dict(os.environ, {k: "" for k in _ALL_SEARCH_ENV}):
             return web_search_module.configured_providers()
+
+    def test_old_release_and_old_python_are_unavailable(self):
+        with patch("importlib.metadata.version", return_value="0.16.0"):
+            self.assertFalse(web_search_module.webrouter_installed())
+        with patch.object(web_search_module.sys, "version_info", (3, 7)):
+            self.assertFalse(web_search_module.webrouter_installed())
 
     def test_fresh_install_leaves_webrouter_unconfigured(self):
         self.assertEqual(self._configured({}), [])
@@ -172,7 +179,7 @@ class TestWebRouterFetch(unittest.TestCase):
         client = MagicMock()
         result = self._fetch(client, installed=False)
         self.assertEqual(result.status, "error")
-        self.assertIn("pip install webrouter", result.result)
+        self.assertIn('pip install "webrouter>=0.17"', result.result)
         client.extract.assert_not_called()
 
     def test_ssrf_guard_still_applies(self):
@@ -218,7 +225,7 @@ class TestConsoleWebRouter(unittest.TestCase):
     def test_turning_on_without_the_package_is_refused(self):
         out, write = self._save({"provider": "webrouter", "anonymous": True}, installed=False)
         self.assertEqual(out["status"], "error")
-        self.assertIn("pip install webrouter", out["message"])
+        self.assertIn('pip install "webrouter>=0.17"', out["message"])
         write.assert_not_called()
 
     def test_capability_shows_webrouter_as_keyless(self):

@@ -168,7 +168,7 @@ const zh = {
   settings_search_help_anysearch: '前往 anysearch.com 控制台创建 API Key，留空则用匿名模式（每日有免费额度）',
   settings_search_help_console: '前往 {site} 控制台创建 API Key',
   settings_search_help_keenable: '留空则用匿名模式；填入密钥可提升频率上限，前往 keenable.ai 获取',
-  settings_search_help_webrouter: '无需密钥，留空保存即启用；需安装 webrouter 包（Python 3.11+），会使用环境变量中的服务商密钥',
+  settings_search_help_webrouter: '无需密钥，保存即启用。手动安装 webrouter>=0.17（Python 3.11+）；仅使用托管免密钥服务，不读取环境变量、配置档案或聊天密钥。',
   settings_search_help_searxng: '自托管 SearXNG 实例的地址，无需 API Key',
   settings_search_help_deepseek: '与 DeepSeek 模型共用同一组 API Key 和 API Base，修改后模型调用也会生效',
 
@@ -531,7 +531,7 @@ const en: Record<keyof typeof zh, string> = {
     'Create an API key in the anysearch.com console; leave empty for anonymous mode (daily free quota)',
   settings_search_help_console: 'Create an API key in the {site} console',
   settings_search_help_keenable: 'Leave empty for anonymous mode; a key from keenable.ai lifts the rate limits',
-  settings_search_help_webrouter: 'No key: save empty to turn it on. Needs the webrouter package (Python 3.11+); uses provider keys found in the environment',
+  settings_search_help_webrouter: 'No key: save to enable. Manually install webrouter>=0.17 (Python 3.11+). Uses hosted keyless services only; ignores environment, profile and chat keys.',
   settings_search_help_searxng: 'URL of your self-hosted SearXNG instance; no API key needed',
   settings_search_help_deepseek: 'Shares the API key and base URL with the DeepSeek model; changes apply to model calls too',
 

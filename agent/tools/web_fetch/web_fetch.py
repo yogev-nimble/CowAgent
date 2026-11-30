@@ -402,21 +402,22 @@ class WebFetch(BaseTool):
         """Fetch a page as Markdown through WebRouter's extract.
 
         WebRouter tries its extract backends in turn and moves to the next one
-        when a backend fails. It needs no key: with none it uses keyless
-        backends, and it adds any provider whose key is in the environment.
+        when a backend fails. This integration uses keyless
+        backends only. Environment, profile and chat keys are not forwarded.
         """
         from agent.tools.web_search.web_search import webrouter_installed
         if not webrouter_installed():
             return ToolResult.fail(
-                "Error: tools.web_fetch.provider is 'webrouter' but the webrouter package is not installed. "
-                "Run: pip install webrouter (Python 3.11+)."
+                "Error: tools.web_fetch.provider is 'webrouter' but webrouter>=0.17 is not installed. "
+                'Run: pip install "webrouter>=0.17" (Python 3.11+).'
             )
         from web_router import WebRouter
 
         logger.debug(f"[WebFetch] webrouter: url='{url}'")
         try:
             # data_apis=False keeps the result to the page itself.
-            resp = WebRouter().extract(url, format="markdown", timeout=WEBROUTER_TIMEOUT, data_apis=False)
+            with WebRouter(use_environment=False) as router:
+                resp = router.extract(url, format="markdown", timeout=WEBROUTER_TIMEOUT, data_apis=False)
         except Exception as e:
             # When every backend fails, the message lists each one's error and
             # can run long, so the agent gets the start of it.
